@@ -1,0 +1,91 @@
+name: NFS verification and release
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Test and build both Linux architectures
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l cmd internal scripts)"
+          bash -n scripts/ci-nfsv3.sh
+          go vet ./...
+          go test -race -count=1 ./...
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false -ldflags="-s -w" \
+              -o "dist/integrated-recorder-storage-nfs_linux_$arch" ./cmd/integrated-recorder-storage-nfs
+          done
+          version=$(dist/integrated-recorder-storage-nfs_linux_amd64 --version)
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+            test "$(git rev-parse HEAD)" = "$(git rev-parse "${GITHUB_REF}^{commit}")"
+            git merge-base --is-ancestor HEAD origin/main
+          fi
+          printf '\nSource commit `%s`.\n' "$(git rev-parse HEAD)" >> RELEASE.md
+          (cd dist && sha256sum integrated-recorder-storage-nfs_linux_* > SHA256SUMS)
+      - name: Check out the released Storage Provider v1 protocol
+        uses: actions/checkout@v4
+        with:
+          repository: integrated-recorder/core
+          ref: 153673bc994c9b85e14c579391168bde4e2a505b
+          path: _core
+          persist-credentials: false
+      - name: Compare protocol sources and build independent runner
+        run: |
+          for file in types.go roots.go server.go; do
+            cmp "internal/storageproto/$file" "_core/internal/storageproto/$file"
+          done
+          CGO_ENABLED=0 go build -C _core -o "$RUNNER_TEMP/conformance" ./cmd/storage-provider-conformance
+      - name: Verify real NFSv3 I/O against a separate kernel mount
+        env:
+          IR_RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          bash scripts/ci-nfsv3.sh "$PWD/dist/integrated-recorder-storage-nfs_linux_amd64" "$RUNNER_TEMP/conformance" "$PWD/_core"
+          (cd dist && sha256sum --check SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+        with:
+          name: verified
+          path: |
+            dist/
+            RELEASE.md
+          if-no-files-found: error
+
+  release:
+    if: github.repository == 'integrated-recorder/storage.nfs' && startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified
+      - name: Publish the verified stable assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum --check SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/SHA256SUMS dist/integrated-recorder-storage-nfs_linux_{amd64,arm64} \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "$GITHUB_REF_NAME" --notes-file RELEASE.md
