@@ -13,7 +13,8 @@ import (
 const (
 	recordings        = "recordings/"
 	maxDirectoryBytes = 48 << 20
-	maxDepth          = 128
+	// The longest v1 key has 512 one-byte components plus two private parents.
+	maxDepth = 514
 )
 
 var errListLimit = errors.New("NFS directory listing exceeds resource limit")

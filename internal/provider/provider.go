@@ -101,7 +101,7 @@ func (pr *Provider) sessionFor(ctx context.Context) (*session, error) {
 	}
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
-	if pr.session != nil {
+	if pr.session != nil && !pr.session.Stale() {
 		return pr.session, nil
 	}
 	conf := pr.config
@@ -111,6 +111,13 @@ func (pr *Provider) sessionFor(ctx context.Context) (*session, error) {
 	c, err := nfs3.Connect(ctx, conf.Server, conf.Export, conf.Directory)
 	if err != nil {
 		return nil, err
+	}
+	if old := pr.session; old != nil {
+		if !old.SameRoot(c) {
+			c.Close()
+			return nil, nfs3.ErrChanged
+		}
+		old.Close()
 	}
 	pr.session = &session{Client: c, digests: make(map[version]string)}
 	return pr.session, nil

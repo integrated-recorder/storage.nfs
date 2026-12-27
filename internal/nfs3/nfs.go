@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -108,6 +109,8 @@ type Client struct {
 	rpc                 *rpc
 	Root                Handle
 	ReadSize, WriteSize int
+	rootFS, rootID      uint64
+	stale               atomic.Bool
 }
 
 func Connect(ctx context.Context, host, export, directory string) (*Client, error) {
@@ -150,6 +153,7 @@ func Connect(ctx context.Context, host, export, directory string) (*Client, erro
 	if a.Type != Directory {
 		return nil, ErrUnsafe
 	}
+	c.rootFS, c.rootID = a.FS, a.ID
 	var x xdr
 	x.str(string(c.Root))
 	d, err := c.invoke(ctx, 19, x)
@@ -171,13 +175,32 @@ func Connect(ctx context.Context, host, export, directory string) (*Client, erro
 	return c, nil
 }
 
-func (c *Client) Close() { c.rpc.close() }
+func (c *Client) Close()      { c.rpc.close() }
+func (c *Client) Stale() bool { return c.stale.Load() }
+
+// Do not silently bind to a different export after a server restart.
+func (c *Client) SameRoot(next *Client) bool {
+	return c.rpc.addr == next.rpc.addr && c.Root == next.Root && c.rootFS == next.rootFS && c.rootID == next.rootID
+}
+
 func (c *Client) invoke(ctx context.Context, proc uint32, x xdr) (*decoder, error) {
 	d, err := c.rpc.call(ctx, 100003, 3, proc, x)
+	// Servers can close unused pooled connections between recordings.
+	// Retry only explicit read-only procedures. Never replay a mutation.
+	if errors.Is(err, ErrUnavailable) && ctx.Err() == nil {
+		switch proc {
+		case 1, 3, 6, 17, 18, 19:
+			c.rpc.close()
+			d, err = c.rpc.call(ctx, 100003, 3, proc, x)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 	if err := status(d); err != nil {
+		if errors.Is(err, ErrStale) {
+			c.stale.Store(true)
+		}
 		return nil, err
 	}
 	return d, nil

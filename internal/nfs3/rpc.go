@@ -147,13 +147,31 @@ func resolve(ctx context.Context, host string) (netip.Addr, error) {
 }
 
 type rpc struct {
-	addr netip.AddrPort
-	idle chan net.Conn
-	xid  atomic.Uint32
+	addr   netip.AddrPort
+	idle   chan net.Conn
+	xid    atomic.Uint32
+	groups []uint32
+}
+
+// AUTH_SYS permits at most sixteen auxiliary groups. Never accept UID or
+// group overrides from plugin configuration.
+func auxiliaryGroups(gid int, groups []int) []uint32 {
+	var out []uint32
+	for _, g := range groups {
+		if g != gid {
+			out = append(out, uint32(g))
+			if len(out) == 16 {
+				break
+			}
+		}
+	}
+	return out
 }
 
 func newRPC(ip netip.Addr, port uint16) *rpc {
 	r := &rpc{addr: netip.AddrPortFrom(ip, port), idle: make(chan net.Conn, 4)}
+	groups, _ := os.Getgroups()
+	r.groups = auxiliaryGroups(os.Getegid(), groups)
 	var b [4]byte
 	_, _ = rand.Read(b[:])
 	r.xid.Store(binary.BigEndian.Uint32(b[:]))
@@ -238,7 +256,10 @@ func (r *rpc) call(parent context.Context, prog, vers, proc uint32, args xdr) (*
 	cred.str("integrated-recorder")
 	cred.u(uint32(os.Geteuid()))
 	cred.u(uint32(os.Getegid()))
-	cred.u(0)
+	cred.u(uint32(len(r.groups)))
+	for _, g := range r.groups {
+		cred.u(g)
+	}
 	if len(args) > maxRecord-256 {
 		return nil, ErrInvalid
 	}

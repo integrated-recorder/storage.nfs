@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/integrated-recorder/core/internal/storageproto"
@@ -143,6 +144,15 @@ func main() {
 	for _, o := range objects {
 		require(seen[o.key], "missing list entry")
 	}
+	roots, err := c.List(storageproto.WithRecordingRoots(ctx), "recordings/", "", 100)
+	check(err)
+	require(len(roots.Items) == 1 && roots.Items[0].Key == objects[0].key, "header projection included nested objects")
+	deep := prefix + strings.Repeat("d/", 129) + "deep"
+	put(deep, []byte("deep key"))
+	page, err := c.List(ctx, prefix+"d/", "", 1)
+	check(err)
+	require(len(page.Items) == 1 && page.Items[0].Key == deep && page.NextCursor == "", "deep key listing")
+	check(c.Delete(ctx, deep))
 	check(c.Close())
 	c = start()
 	for _, o := range objects {

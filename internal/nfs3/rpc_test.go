@@ -33,6 +33,29 @@ func TestOnlyPrivateEndpointsAndExactPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupLimitAndStableRoot(t *testing.T) {
+	g := auxiliaryGroups(10001, []int{10001, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000, 2100})
+	if len(g) != 16 || g[0] != 500 || g[15] != 2000 {
+		t.Fatal("invalid AUTH_SYS groups")
+	}
+	makeClient := func(ip string) *Client {
+		return &Client{rpc: newRPC(netip.MustParseAddr(ip), 2049), Root: "root", rootFS: 1, rootID: 2}
+	}
+	a, b := makeClient("127.0.0.1"), makeClient("127.0.0.1")
+	if !a.SameRoot(b) || a.SameRoot(makeClient("127.0.0.2")) {
+		t.Fatal("server rebind")
+	}
+	b.Root = "replacement"
+	if a.SameRoot(b) {
+		t.Fatal("handle rebind")
+	}
+	b.Root = a.Root
+	b.rootID++
+	if a.SameRoot(b) {
+		t.Fatal("file identity rebind")
+	}
+}
 func TestXDRFramingAndRejection(t *testing.T) {
 	r := []byte{0, 0, 0, 2, 1, 2, 128, 0, 0, 2, 3, 4}
 	got, err := readRecord(bytes.NewReader(r))
