@@ -43,6 +43,11 @@ cleanup() {
   local status=$?
   trap - EXIT
   set +e
+  if [[ $status != 0 ]]; then
+    for log in "$root/rpcbind.log" "$root/mountd.log"; do
+      if [[ -r $log ]]; then tail -n 8 "$log"; fi
+    done
+  fi
   if [[ $mount_created == 1 ]] && mountpoint -q "$root/client"; then
     if ! sudo umount "$root/client"; then
       echo "Could not unmount disposable NFS client; preserving $root" >&2
@@ -101,7 +106,7 @@ sudo nsenter --net="/run/netns/$ns" mount -t nfsd nfsd /proc/fs/nfsd
 nfsd_mounted=1
 sudo install -d -m 0755 "$root/export" "$root/client"
 sudo chown 10001:10001 "$root/export"
-sudo nsenter --net="/run/netns/$ns" rpcbind -f -h 127.0.0.1 >"$root/rpcbind.log" 2>&1 &
+sudo nsenter --net="/run/netns/$ns" rpcbind -f >"$root/rpcbind.log" 2>&1 &
 rpcbind_pid=$!
 for _ in {1..50}; do
   if sudo nsenter --net="/run/netns/$ns" rpcinfo -T tcp 127.0.0.1 100000 2 >/dev/null 2>&1; then break; fi
