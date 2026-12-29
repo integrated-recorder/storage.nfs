@@ -135,6 +135,12 @@ printf 'irclient:x:10001:\n' >> /etc/group
 cat > /etc/idmapd.conf <<'IDMAP'
 [General]
 Domain = lab.invalid
+Local-Realms = IR.TEST
+[Translation]
+Method = nsswitch
+GSS-Methods = static,nsswitch
+[Static]
+irclient@IR.TEST = irclient
 [Mapping]
 Nobody-User = nobody
 Nobody-Group = nogroup
@@ -213,7 +219,7 @@ for _ in {1..50}; do
 done
 rpcinfo -T tcp 127.0.0.1 100000 2 >/dev/null
 # Legacy server-side GSS daemon uses the private rpc_pipefs and keytab.
-rpc.svcgssd -f -p nfs/nfs.lab.invalid@IR.TEST >"$root/svcgssd.log" 2>&1 &
+rpc.svcgssd -f -v -p nfs/nfs.lab.invalid@IR.TEST >"$root/svcgssd.log" 2>&1 &
 pids+=("$!")
 rpc.idmapd -f >"$root/idmapd.log" 2>&1 &
 pids+=("$!")
@@ -265,4 +271,5 @@ export IR_NFS_MOUNT="$root/client" IR_NFS_LAB_ROOT="$root" KRB5_CONFIG=/etc/krb5
 unset KRB5_KDC_PROFILE KRB5_KTNAME
 install -d -m 0700 -o 10001 -g 10001 "$root/user"
 export HOME="$root/user" KRB5CCNAME="FILE:$root/user/ccache"
+cd "$HOME"
 setpriv --reuid=10001 --regid=10001 --clear-groups "$test_command" "$@"

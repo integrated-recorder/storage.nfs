@@ -11,6 +11,3 @@ echo "Isolated KDC and kernel NFSv4.0 mount ready for UID 10001"
 test -w "$IR_NFS_MOUNT"
 cd "$HOME"
 python3 "$1/check.py" "$1"
-if [[ $# == 2 ]]; then
-  "$2/scripts/ci-core-ui.sh" run "$2" "$2/bin/provider" "$2/core"
-fi

@@ -73,6 +73,10 @@ jobs:
           if-no-files-found: error
 
   nfsv4:
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [protocol, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -88,6 +92,12 @@ jobs:
           ref: f52dd25ad6506f47c45e22ec6f1a0eba94e3a266
           path: _core
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: matrix.check == 'browser'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: _core/web/package-lock.json
       - name: Check isolated NFSv4 kernel export and MIT Kerberos
         env:
           IR_RUNNER_KIND: ${{ runner.environment }}
@@ -98,6 +108,13 @@ jobs:
           trap 'rm -rf -- "$stage"' EXIT
           chmod 755 "$stage"
           go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$stage/provider" ./cmd/integrated-recorder-storage-nfs
+          if [[ "${{ matrix.check }}" == browser ]]; then
+            ui=$(bash scripts/ci-core-ui.sh prepare "$PWD/_core" "$stage/provider")
+            [[ $ui == /tmp/ir-core-ui.* && -x $ui/scripts/ci-core-ui.sh ]]
+            trap 'sudo rm -rf -- "$ui"; rm -rf -- "$stage"' EXIT
+            bash scripts/ci-nfsv4.sh "$ui/scripts/ci-core-ui.sh" run "$ui" "$ui/bin/provider" "$ui/core"
+            exit
+          fi
           go build -C _core -o "$stage/conformance" ./cmd/storage-provider-conformance
           install -m 755 scripts/check-nfsv4.sh "$stage/check"
           install -m 644 scripts/check-nfsv4.py "$stage/check.py"
