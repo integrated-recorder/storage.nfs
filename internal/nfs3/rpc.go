@@ -126,7 +126,9 @@ func ValidServer(s string) bool {
 	}
 	return true
 }
-func resolve(ctx context.Context, host string) (netip.Addr, error) {
+
+// Resolve requires every answer to identify one allowed private IPv4 endpoint.
+func Resolve(ctx context.Context, host string) (netip.Addr, error) {
 	if !ValidServer(host) {
 		return netip.Addr{}, ErrUnsafe
 	}

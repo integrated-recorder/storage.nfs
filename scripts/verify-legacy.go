@@ -36,7 +36,7 @@ func digest(b []byte) string {
 }
 func main() {
 	require(os.Getuid() == 10001 && os.Getgid() == 10001, "fixture requires UID/GID 10001")
-	require(len(os.Args) == 4, "usage: fixture binary export mounted-path")
+	require(len(os.Args) == 4 || len(os.Args) == 5, "usage: fixture binary export mounted-path [legacy-binary]")
 	binary, export, mounted := os.Args[1], os.Args[2], os.Args[3]
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -50,14 +50,19 @@ func main() {
 	check(os.WriteFile(tokenPath, []byte(hex.EncodeToString(token)), 0600))
 	config, err := json.Marshal(export)
 	check(err)
-	start := func() *storageproto.Client {
-		c, err := storageproto.Start(ctx, storageproto.StartOptions{Binary: binary, SocketPath: filepath.Join(temp, "provider.sock"), TokenFile: tokenPath})
+	legacy := storageproto.Config{Values: map[string]json.RawMessage{"server": json.RawMessage(`"127.0.0.1"`), "export": config}}
+	source := binary
+	if len(os.Args) == 5 {
+		source = os.Args[4]
+	}
+	start := func(executable string, cfg storageproto.Config) *storageproto.Client {
+		c, err := storageproto.Start(ctx, storageproto.StartOptions{Binary: executable, SocketPath: filepath.Join(temp, "provider.sock"), TokenFile: tokenPath})
 		check(err)
-		check(c.Configure(ctx, storageproto.Config{Values: map[string]json.RawMessage{"server": json.RawMessage(`"127.0.0.1"`), "export": config}}))
+		check(c.Configure(ctx, cfg))
 		check(c.Probe(ctx))
 		return c
 	}
-	c := start()
+	c := start(source, legacy)
 	defer func() { check(c.Close()) }()
 	put := func(key string, b []byte) {
 		info, err := c.Put(ctx, key, bytes.NewReader(b), int64(len(b)))
@@ -154,7 +159,42 @@ func main() {
 	require(len(page.Items) == 1 && page.Items[0].Key == deep && page.NextCursor == "", "deep key listing")
 	check(c.Delete(ctx, deep))
 	check(c.Close())
-	c = start()
+	if source != binary {
+		// Open the exact same bytes with the new encrypted transport. Never
+		// relocate or rewrite files to adopt the existing v3 archive.
+		password, e := os.ReadFile(os.Getenv("IR_NFS_PASSWORD_FILE"))
+		check(e)
+		settings := map[string]string{
+			"version": "4.1", "security": "krb5p", "server": os.Getenv("IR_NFS_SERVER"),
+			"export": os.Getenv("IR_NFS_EXPORT"), "username": os.Getenv("IR_NFS_PRINCIPAL"),
+			"kdc": os.Getenv("IR_NFS_KDC"),
+		}
+		cfg := storageproto.Config{Values: map[string]json.RawMessage{}, Secrets: map[string]string{
+			"password": strings.TrimSuffix(string(password), "\n"),
+		}}
+		for k, v := range settings {
+			cfg.Values[k], err = json.Marshal(v)
+			check(err)
+		}
+		c = start(binary, cfg)
+		for _, o := range objects {
+			read(o.key, o.body)
+			kernelRead(o.physical, o.body)
+		}
+		read(privateKey, privateBody)
+		read(kernelKey, kernelBody)
+		newKey := prefix + "tracks/main/00000009.m4s"
+		newBody := bytes.Repeat([]byte("NFSv4.1 Kerberos privacy/"), 65536)
+		put(newKey, newBody)
+		kernelRead(id+"/tracks/main/00000009.m4s", newBody)
+		check(c.Close())
+		c = start(binary, legacy)
+		read(newKey, newBody)
+		read(kernelKey, kernelBody)
+		fmt.Println("Legacy v0.1.0 NFSv3 to krb5p to default NFSv3 round trip preserved archive bytes and new writes")
+	} else {
+		c = start(binary, legacy)
+	}
 	for _, o := range objects {
 		read(o.key, o.body)
 	}

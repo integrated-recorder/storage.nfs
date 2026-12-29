@@ -22,6 +22,8 @@ const (
 type Attr struct {
 	Type, Links                uint32
 	Size, FS, ID, MTime, CTime uint64
+	// NFSv4 also supplies a two-part filesystem ID and a change attribute.
+	FSMinor, Change uint64
 }
 
 func status(d *decoder) error {
@@ -119,7 +121,7 @@ func Connect(ctx context.Context, host, export, directory string) (*Client, erro
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	ip, err := resolve(ctx, host)
+	ip, err := Resolve(ctx, host)
 	if err != nil {
 		return nil, err
 	}
@@ -453,3 +455,6 @@ func (c *Client) ReadDir(ctx context.Context, h Handle, visit func(Entry) error)
 	}
 	return ErrInvalid
 }
+
+// Finish is a no-op on stateless NFSv3. Write already requires FILE_SYNC.
+func (*Client) Finish(context.Context, Handle) error { return nil }
