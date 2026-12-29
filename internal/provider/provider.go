@@ -1,4 +1,4 @@
-// Package provider maps opaque Storage Provider Protocol v1 keys to NFSv3.
+// Package provider maps opaque Storage Provider Protocol v1 keys to NFSv3 and NFSv4.
 // It deliberately has no recording, user, lease, or timeline model.
 package provider
 
@@ -15,28 +15,38 @@ import (
 	"time"
 
 	"github.com/integrated-recorder/storage.nfs/internal/nfs3"
+	"github.com/integrated-recorder/storage.nfs/internal/nfs4"
 	p "github.com/integrated-recorder/storage.nfs/internal/storageproto"
 )
 
 const (
-	Version = "0.1.0"
+	Version = "0.2.0"
 	// Same physical mapping as the bundled storage.local executable. These
 	// control bytes are forbidden in logical keys, so aliases are impossible.
 	private    = "\x1f.ir-storage-local"
 	tempPrefix = "\x1f.ir-storage-local-tmp-"
 )
 
-type Config struct{ Server, Export, Directory string }
+type Config = nfs4.Config
 
 func (*Provider) Descriptor() p.Descriptor {
 	field := func(name, label, description string, required bool, max int) p.Field {
 		return p.Field{Key: name, Label: label, Description: description, Control: "text", Required: required, Constraints: &p.Constraints{MaxLength: &max}}
 	}
-	return p.Descriptor{ProtocolVersion: p.Version, ID: "nfs", Name: "NFSv3", Version: Version,
+	return p.Descriptor{ProtocolVersion: p.Version, ID: "nfs", Name: "NFS", Version: Version,
 		ConfigurationSchema: p.Schema{Fields: []p.Field{
+			{Key: "version", Label: "NFS version", Control: "select", Default: json.RawMessage(`"3"`),
+				Description: "Choose the version enabled on the server. NFSv4 paths are relative to its pseudoroot.",
+				Options:     []p.Option{{Value: "3", Label: "NFSv3"}, {Value: "4.0", Label: "NFSv4.0"}, {Value: "4.1", Label: "NFSv4.1"}, {Value: "4.2", Label: "NFSv4.2"}}},
 			field("server", "NFS server", "Private IPv4 address or hostname on a trusted network. Use the server address without a scheme or port.", true, 253),
 			field("export", "Export path", "Absolute path exported by the server, for example /volume1/recordings. Do not use the Docker mount path.", true, 1024),
 			field("directory", "Archive subdirectory", "Optional existing directory relative to the export. Leave empty to use the export root.", false, 1024),
+			{Key: "security", Label: "Authentication", Control: "select", Default: json.RawMessage(`"sys"`),
+				Description: "Kerberos requires NFSv4 and the server’s fully qualified DNS name. Leave all three fields below empty for AUTH_SYS.",
+				Options:     []p.Option{{Value: "sys", Label: "AUTH_SYS (UID/GID)"}, {Value: "krb5p", Label: "Kerberos (krb5p, encrypted)"}, {Value: "krb5i", Label: "Kerberos (krb5i, integrity)"}, {Value: "krb5", Label: "Kerberos (krb5, authentication)"}}},
+			field("username", "Kerberos user ID", "Enter the account and realm, for example recorder@EXAMPLE.ORG.", false, 256),
+			field("kdc", "Kerberos KDC", "Private IPv4 address or hostname of the Kerberos server for the realm (TCP 88).", false, 253),
+			{Key: "password", Label: "Kerberos password", Description: "Use the password for this Kerberos account. Configure over HTTPS.", Control: "secret"},
 		}},
 		Capabilities: []string{p.CapabilityRead, p.CapabilityWrite, p.CapabilityStat, p.CapabilityList, p.CapabilityDelete, p.CapabilityRangeRead, p.CapabilityAtomicReplace}}
 }
@@ -48,10 +58,12 @@ type Provider struct {
 }
 
 type session struct {
-	*nfs3.Client
-	mu      sync.Mutex
-	digests map[version]string
-	listing *continuation
+	filesystem
+	Root                nfs3.Handle
+	ReadSize, WriteSize int
+	mu                  sync.Mutex
+	digests             map[version]string
+	listing             *continuation
 }
 
 type version struct {
@@ -63,16 +75,24 @@ func (pr *Provider) Configure(ctx context.Context, c p.Config) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if p.ValidateConfigForSchema(pr.Descriptor().ConfigurationSchema, c) != nil || len(c.Secrets) != 0 {
+	if p.ValidateConfig(c) != nil || p.ValidateConfigForSchema(pr.Descriptor().ConfigurationSchema, c) != nil {
 		return p.ErrProtocol
 	}
-	var config Config
+	config := Config{Version: "3", Security: "sys", Password: c.Secrets["password"]}
 	for k, v := range c.Values {
 		var value string
 		if json.Unmarshal(v, &value) != nil || strings.TrimSpace(value) != value {
 			return p.ErrProtocol
 		}
 		switch k {
+		case "version":
+			config.Version = value
+		case "security":
+			config.Security = value
+		case "username":
+			config.Username = value
+		case "kdc":
+			config.KDC = value
 		case "server":
 			config.Server = value
 		case "export":
@@ -83,7 +103,7 @@ func (pr *Provider) Configure(ctx context.Context, c p.Config) error {
 			return p.ErrProtocol
 		}
 	}
-	if !nfs3.ValidServer(config.Server) || !nfs3.ValidPath(config.Export, true) || !nfs3.ValidPath(config.Directory, false) {
+	if !config.Valid() {
 		return p.ErrProtocol
 	}
 	pr.mu.Lock()
@@ -108,22 +128,23 @@ func (pr *Provider) sessionFor(ctx context.Context) (*session, error) {
 	if conf.Server == "" {
 		return nil, p.ErrProtocol
 	}
-	c, err := nfs3.Connect(ctx, conf.Server, conf.Export, conf.Directory)
+	c, err := openSession(ctx, conf)
 	if err != nil {
 		return nil, err
 	}
 	if old := pr.session; old != nil {
-		if !old.SameRoot(c) {
+		if !old.sameRoot(c) {
 			c.Close()
 			return nil, nfs3.ErrChanged
 		}
 		old.Close()
 	}
-	pr.session = &session{Client: c, digests: make(map[version]string)}
+	pr.session = c
 	return pr.session, nil
 }
 func (pr *Provider) Close() {
 	pr.mu.Lock()
+	pr.config = Config{}
 	defer pr.mu.Unlock()
 	if pr.session != nil {
 		pr.session.Close()
@@ -246,6 +267,7 @@ func (pr *Provider) Put(ctx context.Context, key string, in io.Reader, size int6
 		if !published {
 			cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
+			_ = s.Finish(cleanup, h)
 			// A lost rename response is ambiguous. Never delete the canonical key.
 			if tmp, _, e := s.Lookup(cleanup, parent, name); e == nil && tmp == h {
 				_ = s.Remove(cleanup, parent, name)
@@ -271,6 +293,9 @@ func (pr *Provider) Put(ctx context.Context, key string, in io.Reader, size int6
 	var end [1]byte
 	if n, e := in.Read(end[:]); n != 0 || e != io.EOF {
 		return p.ObjectInfo{}, p.ErrProtocol
+	}
+	if err = s.Finish(ctx, h); err != nil {
+		return p.ObjectInfo{}, err
 	}
 	tmp, err := s.file(ctx, parent, name)
 	if err != nil {
