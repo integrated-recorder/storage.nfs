@@ -5,3 +5,6 @@ internal/storageproto/{types.go,server.go,roots.go} and LICENSE are from
 Integrated Recorder Core v0.2.2 (153673bc994c9b85e14c579391168bde4e2a505b).
 https://github.com/integrated-recorder/core/tree/153673bc994c9b85e14c579391168bde4e2a505b/internal/storageproto
 The workflow checks that the v1 protocol sources remain byte-identical.
+
+Third-party license texts are bundled in each executable (--licenses). See
+cmd/integrated-recorder-storage-nfs/THIRD_PARTY_NOTICES.txt for the source copy.

@@ -145,6 +145,13 @@ func (c *Client) Close() {
 	c.stale.Store(true)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	// V4.0 has no session to destroy. For later minor versions, the
+	// client needs the live GSS context for authenticated session teardown
+	// and closes the transport itself. A server can expire the context.
+	if c.auth != nil && c.wire != nil && c.wire.Minor() == 0 {
+		_ = c.auth.Close(ctx)
+		c.auth = nil
+	}
 	if c.wire != nil {
 		_ = c.wire.Close(ctx)
 		c.wire = nil
@@ -167,6 +174,8 @@ func (c *Client) SameRoot(other *Client) bool {
 
 func (c *Client) failure(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
+		// On cancellation we cannot tell whether a session slot advanced.
+		c.stale.Store(true)
 		return ctx.Err()
 	}
 	var e *v4.Error
@@ -182,7 +191,8 @@ func (c *Client) failure(ctx context.Context, err error) error {
 			return nfs3.ErrUnsafe
 		case v4.NFS4ERR_BAD_COOKIE:
 			return nfs3.ErrChanged
-		case v4.NFS4ERR_STALE, v4.NFS4ERR_FHEXPIRED, v4.NFS4ERR_BADHANDLE, v4.NFS4ERR_EXPIRED, v4.NFS4ERR_STALE_CLIENTID, v4.NFS4ERR_BADSESSION, v4.NFS4ERR_DEADSESSION, v4.NFS4ERR_SEQ_MISORDERED:
+		case v4.NFS4ERR_STALE, v4.NFS4ERR_FHEXPIRED, v4.NFS4ERR_BADHANDLE, v4.NFS4ERR_EXPIRED, v4.NFS4ERR_STALE_CLIENTID, v4.NFS4ERR_BADSESSION, v4.NFS4ERR_DEADSESSION, v4.NFS4ERR_SEQ_MISORDERED,
+			v4.NFS4ERR_BAD_STATEID, v4.NFS4ERR_STALE_STATEID, v4.NFS4ERR_OLD_STATEID, v4.NFS4ERR_ADMIN_REVOKED:
 			c.stale.Store(true)
 			return nfs3.ErrStale
 		}

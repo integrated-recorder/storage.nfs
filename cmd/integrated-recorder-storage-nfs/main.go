@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -15,15 +16,26 @@ import (
 	"github.com/integrated-recorder/storage.nfs/internal/storageproto"
 )
 
+//go:embed THIRD_PARTY_NOTICES.txt
+var thirdPartyNotices string
+
 func main() { os.Exit(run()) }
 func run() int {
 	socket := flag.String("socket", "", "private provider Unix socket")
 	token := flag.String("token-file", "", "private provider token file")
 	capacity := flag.Bool("capacity", false, "read NFS filesystem counters from configuration on stdin")
+	licenses := flag.Bool("licenses", false, "show third-party license notices")
 	showVersion := flag.Bool("version", false, "print provider version")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		return 2
+	}
+	if *licenses {
+		if *capacity || *showVersion || *socket != "" || *token != "" {
+			return 2
+		}
+		fmt.Print(thirdPartyNotices)
+		return 0
 	}
 	if *showVersion && !*capacity && *socket == "" && *token == "" {
 		fmt.Println(provider.Version)

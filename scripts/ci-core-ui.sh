@@ -39,6 +39,8 @@ prepare)
     -addext 'subjectAltName=IP:127.0.0.1' -keyout "$stage/registry.key" -out "$stage/registry.crt" >/dev/null 2>&1
   mkdir "$stage/state"
   chmod -R a+rX "$stage/core" "$stage/bin" "$stage/scripts"
+  # The real Runtime Host rejects writable bundled binaries.
+  chmod 0555 "$stage/bin/initial" "$stage/bin/initial/"* "$stage/bin/integrated-recorder-adapter-hls" "$stage/bin/storage-local"
   chmod 644 "$stage/registry.crt"
   chmod 600 "$stage/registry.key"
   chmod 700 "$stage/state"

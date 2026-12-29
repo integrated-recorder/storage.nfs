@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -56,13 +57,39 @@ func (c Config) Valid() bool {
 
 // KDC transport is pinned independently of the server address. No DNS SRV
 // discovery, alternate realms, process-wide krb5.conf or credential cache.
-type kdcDialer struct{ endpoint string }
+type kdcDialer struct {
+	endpoint string
+	mu       sync.Mutex
+	initial  context.Context
+}
 
-func (d kdcDialer) Dial(network, addr string) (net.Conn, error) {
+// Ticket renewals outlive the request that opened the archive. Stop retaining
+// that request once both the TGT and the NFS service ticket are in memory.
+func (d *kdcDialer) established() {
+	d.mu.Lock()
+	d.initial = nil
+	d.mu.Unlock()
+}
+
+func (d *kdcDialer) Dial(network, addr string) (net.Conn, error) {
 	if network != "tcp" || addr != d.endpoint {
 		return nil, nfs3.ErrUnsafe
 	}
-	return net.DialTimeout("tcp4", d.endpoint, 4*time.Second)
+	d.mu.Lock()
+	ctx := d.initial
+	d.mu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dialer := net.Dialer{Timeout: 4 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp4", d.endpoint)
+	if err != nil {
+		return nil, err
+	}
+	// The library requires a concrete TCP connection and sets its own I/O
+	// deadline. Cancellation must still interrupt an in-flight KDC exchange.
+	context.AfterFunc(ctx, func() { _ = conn.Close() })
+	return conn, nil
 }
 
 func credentials(ctx context.Context, c Config) (*client.Client, *gss.ClientAuth, error) {
@@ -84,9 +111,19 @@ func credentials(ctx context.Context, c Config) (*client.Client, *gss.ClientAuth
 	cfg.Realms = []config.Realm{{Realm: realm, KDC: []string{addr}}}
 	host := strings.ToLower(c.Server)
 	cfg.DomainRealm[host] = realm
-	k := client.NewWithPassword(user, realm, c.Password, cfg, client.UseDialer(kdcDialer{addr}))
-	if err := k.Login(); err != nil {
+	dialer := &kdcDialer{endpoint: addr, initial: ctx}
+	k := client.NewWithPassword(user, realm, c.Password, cfg, client.UseDialer(dialer))
+	service := "nfs/" + host
+	err = k.Login()
+	if err == nil {
+		_, _, err = k.GetServiceTicket(service)
+	}
+	dialer.established()
+	if err != nil {
 		k.Destroy()
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
 		return nil, nil, nfs3.ErrAccess
 	}
 	if err := ctx.Err(); err != nil {
@@ -99,7 +136,7 @@ func credentials(ctx context.Context, c Config) (*client.Client, *gss.ClientAuth
 		"krb5p": rpc.RpcGssSvcPrivacy,
 	}
 	auth, err := gss.NewClientAuth(gss.ClientConfig{
-		Krb5: k, Service: "nfs/" + host, Protection: protection[c.Security],
+		Krb5: k, Service: service, Protection: protection[c.Security],
 		Prog: v4.NFS4_PROGRAM, Vers: v4.NFS_V4, Timeout: rpcTimeout,
 	})
 	if err != nil {

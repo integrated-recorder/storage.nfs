@@ -94,7 +94,8 @@ def main():
         "IR_APPLICATION_AUTO_UPDATE": "0",
     }
     # Host and child logs can contain operational metadata. Keep them out of CI output.
-    host = subprocess.Popen([stage / "bin/runtime-host"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with (state / "startup.log").open("wb") as log:
+        host = subprocess.Popen([stage / "bin/runtime-host"], env=env, stdout=subprocess.DEVNULL, stderr=log)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     cookie = ""
 
@@ -115,7 +116,14 @@ def main():
 
     try:
         for _ in range(120):
-            require(host.poll() is None)
+            if host.poll() is not None:
+                # Only fixed categories, never raw messages or file contents.
+                output = (state / "startup.log").read_bytes().lower()
+                for term in ("invalid startup", "unsafe", "permission", "ipc", "generation", "adapter", "engine",
+                             "registry", "executable", "release", "bundle", "socket", "storage", "https"):
+                    if term.encode() in output:
+                        print("Boot diagnostic:", term, flush=True)
+                raise RuntimeError("host exited before setup")
             try:
                 with request("/api/setup/status") as response:
                     status = json.load(response)
