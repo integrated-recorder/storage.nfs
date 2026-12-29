@@ -32,6 +32,8 @@ prepare)
    go build -trimpath -ldflags "$flags" -o "$stage/bin/integrated-recorder-adapter-hls" ./cmd/adapters/hls
    go build -trimpath -ldflags "$flags" -o "$stage/bin/storage-local" ./cmd/storage-local)
   command -v node > "$stage/bin/node-path"
+  # Install the browser revision matching Core's Playwright before disconnecting.
+  (cd "$stage/core/web" && PLAYWRIGHT_BROWSERS_PATH="$stage/bin/browsers" ./node_modules/.bin/playwright install chromium --only-shell >&2)
   install -m 755 "$binary" "$stage/bin/provider"
   install -m 755 "$here/ci-core-ui.sh" "$here/ci-core-ui.py" "$here/test-nfs-v4-ui.mjs" "$stage/scripts/"
   # A single self-signed loopback certificate is trusted only by the test host.

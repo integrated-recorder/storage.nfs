@@ -1,8 +1,9 @@
-Official NFSv3 Storage Provider for Integrated Recorder on Linux amd64 and arm64.
+Official NFS Storage Provider 0.2.0 for Linux amd64 and arm64.
 
-- Configure a private IPv4 server or hostname, an absolute NFS export and an optional existing subdirectory.
-- Uses NFSv3 over TCP with AUTH_SYS, stable writes, atomic replacement and range reads. No container mount privileges required.
-- Compatible with the physical storage.local recording layout and deletion records. Switching a populated archive requires a Core version with explicit same-archive adoption. Never force a switch or run two writers.
-- Requires a trusted network and a server that accepts the Recorder UID/GID and source port. NFSv4, Kerberos and transport encryption are not included.
+- Choose NFSv3 or NFSv4.0, 4.1 or 4.2 in the existing Storage instance form. Existing configurations keep NFSv3 and AUTH_SYS.
+- NFSv4 supports AUTH_SYS, Kerberos authentication (krb5), integrity (krb5i) and privacy (krb5p). Configure the NFS server FQDN, v4 export, Kerberos user@REALM, KDC and secret password over HTTPS. No container mount privileges are required.
+- Requires a Kerberos-enabled server and matching principal, clock and permission mapping. A NAS local password alone is insufficient. No authentication downgrade.
+- Storage Protocol v1 and the on-disk recording layout are unchanged. Updating the plugin keeps the current protocol. Do not force a populated archive switch.
+- Core v0.2.7 does not forward v4 settings for capacity checks and excludes secret-bearing NFS sets from capacity, archive adoption and live plugin replacement. Review the [setup and compatibility guide](https://github.com/integrated-recorder/storage.nfs/blob/v0.2.0/README.md) before switching an existing installation.
 
-See the [setup and transition guide](https://github.com/integrated-recorder/storage.nfs/blob/v0.1.0/README.md).
+The release workflow checks real kernel NFS and MIT Kerberos, the previous release's archive bytes, Core conformance and the browser workflow. Run the executable with `--licenses` for third-party notices.

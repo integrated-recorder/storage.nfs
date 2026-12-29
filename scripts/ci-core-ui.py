@@ -151,7 +151,8 @@ def main():
         with request("/api/runtime/plugins/nfs/install", "POST", {}) as response:
             require(any(p.get("id") == "nfs" and p.get("installed") for p in json.load(response)["plugins"]))
         browser_env = dict(os.environ, IR_TEST_ORIGIN=origin, IR_TEST_COOKIE=cookie,
-                           IR_TEST_CORE_DIR=str(stage / "core"), HOME=str(state))
+                           IR_TEST_CORE_DIR=str(stage / "core"), HOME=str(state),
+                           PLAYWRIGHT_BROWSERS_PATH=str(stage / "bin/browsers"))
         node = (stage / "bin/node-path").read_text().strip()
         subprocess.run([node, stage / "scripts/test-nfs-v4-ui.mjs"], env=browser_env, check=True, timeout=600)
         print("Core NFSv4 Kerberos browser acceptance PASS", flush=True)
