@@ -102,6 +102,7 @@ cleanup_inner() {
   exit "$status"
 }
 trap cleanup_inner EXIT
+trap 'echo "NFS lab setup stopped at line $LINENO" >&2' ERR
 ip link set lo up
 # There is no non-loopback interface or route in this namespace.
 sysctl -q -w net.ipv4.ip_unprivileged_port_start=0
@@ -222,6 +223,7 @@ mount -t tmpfs -o size=32m,mode=0770,uid=10001,gid=10001,nosuid,nodev tmpfs "$ro
 if [[ -e /proc/fs/nfsd/nfsv4gracetime ]]; then
   echo 10 > /proc/fs/nfsd/nfsv4gracetime
 fi
+echo "Starting NFS service after namespace-local rpcbind"
 rpc.nfsd -H 127.0.0.1 -U -V 3 -V 4 4
 nfs_started=1
 rpc.mountd -F -p 20048 >"$root/mountd.log" 2>&1 &
@@ -231,7 +233,7 @@ for _ in {1..50}; do
   sleep 0.1
 done
 rpcinfo -T tcp 127.0.0.1 100005 3 >/dev/null
-rpcinfo -T tcp 127.0.0.1 100003 4 >/dev/null
+echo "Checking NFSv4 by mounting the exported filesystem as a kernel client"
 exportfs -i -o ro,fsid=0,sync,root_squash,no_subtree_check,sec=sys:krb5:krb5i:krb5p "127.0.0.1:$root/pseudo"
 exportfs -i -o rw,fsid=1,sync,root_squash,no_subtree_check,sec=sys:krb5:krb5i:krb5p "127.0.0.1:$root/pseudo/export"
 exportfs -i -o rw,fsid=2,sync,root_squash,no_subtree_check,sec=krb5p "127.0.0.1:$root/pseudo/strict"
