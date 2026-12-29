@@ -116,6 +116,8 @@ mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /run
 mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /var/lib/nfs
 install -d -m 0755 /var/lib/nfs/{rpc_pipefs,v4recovery} /run/rpc_pipefs /run/rpcbind /run/krb5kdc
 mount -t rpc_pipefs rpc_pipefs /var/lib/nfs/rpc_pipefs
+mount --bind /var/lib/nfs/rpc_pipefs /run/rpc_pipefs
+touch /var/lib/nfs/{etab,rmtab}
 mount -t nfsd nfsd /proc/fs/nfsd
 
 cat > /etc/hosts <<'HOSTS'
