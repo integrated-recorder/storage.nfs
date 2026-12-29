@@ -116,6 +116,14 @@ jobs:
             exit
           fi
           go build -C _core -o "$stage/conformance" ./cmd/storage-provider-conformance
+          # Read the original release as a v3 client, never as a source of trust.
+          curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' \
+            https://github.com/integrated-recorder/storage.nfs/releases/download/v0.1.0/integrated-recorder-storage-nfs_linux_amd64 -o "$stage/legacy"
+          echo "96d43bd59d1fdd0aa90b172b001be6f4af81549fd1336ec55227abe9e025f6e3  $stage/legacy" | sha256sum --check
+          chmod 755 "$stage/legacy"
+          fixture=$(mktemp -d _core/irnfsfixtureXXXXXXXX)
+          sed '1,2d' scripts/verify-legacy.go > "$fixture/main.go"
+          go build -C _core -trimpath -o "$stage/fixture" "./$(basename "$fixture")"
           install -m 755 scripts/check-nfsv4.sh "$stage/check"
           install -m 644 scripts/check-nfsv4.py "$stage/check.py"
           bash scripts/ci-nfsv4.sh "$stage/check" "$stage"

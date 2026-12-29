@@ -4,7 +4,7 @@ set +x
 set -euo pipefail
 umask 077
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-fail() { echo 'Invalid disposable Core UI fixture invocation' >&2; exit 1; }
+fail() { echo "Invalid disposable Core UI fixture invocation at line ${BASH_LINENO[0]}" >&2; exit 1; }
 case ${1:-} in
 prepare)
   [[ ${GITHUB_ACTIONS:-} == true && ${IR_RUNNER_KIND:-} == github-hosted &&
@@ -48,7 +48,9 @@ prepare)
   ;;
 run)
   [[ $# == 4 && $2 == /tmp/ir-core-ui.* && -d $2/state && $3 == /* && -x $3 && $4 == /* && -f $4/go.mod ]] || fail
-  [[ $(id -u) == 10001 && $(id -g) == 10001 && $(ls /sys/class/net) == lo ]] || fail
+  [[ $(id -u) == 10001 && $(id -g) == 10001 ]] || fail
+  # Inherited sysfs may be tied to the parent network namespace.
+  [[ $(ip -o link show | cut -d: -f2 | xargs) == lo ]] || fail
   exec python3 "$2/scripts/ci-core-ui.py" "$2"
   ;;
 *) fail ;;

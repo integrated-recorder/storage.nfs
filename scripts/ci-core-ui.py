@@ -31,7 +31,7 @@ def free_port():
 def main():
     stage = Path(sys.argv[1])
     require(stage.parent == Path("/tmp") and stage.name.startswith("ir-core-ui."))
-    require(os.getuid() == 10001 and os.getgid() == 10001 and os.listdir("/sys/class/net") == ["lo"])
+    require(os.getuid() == 10001 and os.getgid() == 10001 and socket.if_nameindex() == [(1, "lo")])
     require(all(os.environ.get(k) for k in (
         "IR_NFS_SERVER", "IR_NFS_KDC", "IR_NFS_PRINCIPAL", "IR_NFS_PASSWORD_FILE", "IR_NFS_STRICT_EXPORT")))
     binary = stage / "bin/provider"
