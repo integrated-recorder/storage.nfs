@@ -109,9 +109,12 @@ sysctl -q -w net.ipv4.ip_unprivileged_port_start=0
 mkdir -m 700 "$root/etc-upper" "$root/etc-work" "$root/private"
 # Overlay protects the runner's actual system configuration and credentials.
 mount -t overlay overlay -o "lowerdir=/etc,upperdir=$root/etc-upper,workdir=$root/etc-work" /etc
+# The overlay root inherits the upper directory mode. Unprivileged rpcbind
+# and the test client must be able to resolve the lab names in private /etc.
+chmod 0755 /etc
 mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /run
 mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /var/lib/nfs
-mkdir -p /var/lib/nfs/{rpc_pipefs,v4recovery} /run/rpc_pipefs /run/rpcbind /run/krb5kdc
+install -d -m 0755 /var/lib/nfs/{rpc_pipefs,v4recovery} /run/rpc_pipefs /run/rpcbind /run/krb5kdc
 mount -t rpc_pipefs rpc_pipefs /var/lib/nfs/rpc_pipefs
 mount -t nfsd nfsd /proc/fs/nfsd
 
@@ -119,6 +122,7 @@ cat > /etc/hosts <<'HOSTS'
 127.0.0.1 localhost nfs.lab.invalid kdc.lab.invalid
 ::1 localhost
 HOSTS
+chmod 0644 /etc/hosts
 if getent passwd irclient >/dev/null || getent passwd 10001 >/dev/null ||
    getent group irclient >/dev/null || getent group 10001 >/dev/null; then
   echo 'UID or name reserved for the disposable Kerberos user is already in use' >&2
@@ -198,6 +202,7 @@ kdestroy -c "FILE:$root/private/check-cc"
 rm -f "$root/private/master"
 
 echo "Checking private NFSv4 services after MIT KDC password login"
+setpriv --reuid=10001 --regid=10001 --clear-groups getent hosts nfs.lab.invalid >/dev/null
 rpcbind -f >"$root/rpcbind.log" 2>&1 &
 pids+=("$!")
 for _ in {1..50}; do
