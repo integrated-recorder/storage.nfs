@@ -72,9 +72,21 @@ jobs:
             RELEASE.md
           if-no-files-found: error
 
+  nfsv4:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check isolated NFSv4 kernel export and MIT Kerberos
+        env:
+          IR_RUNNER_KIND: ${{ runner.environment }}
+        run: bash scripts/ci-nfsv4.sh "$PWD/scripts/check-nfsv4.sh"
+
   release:
     if: github.repository == 'integrated-recorder/storage.nfs' && startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
-    needs: verify
+    needs: [verify, nfsv4]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
