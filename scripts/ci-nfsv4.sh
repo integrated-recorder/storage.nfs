@@ -7,7 +7,8 @@ umask 077
 
 if [[ ${1:-} != --inside ]]; then
   if [[ ${GITHUB_ACTIONS:-} != true || ${IR_RUNNER_KIND:-} != github-hosted ||
-        ${RUNNER_OS:-} != Linux || ${GITHUB_REPOSITORY:-} != integrated-recorder/storage.nfs ||
+        ${RUNNER_OS:-} != Linux ||
+        ( ${GITHUB_REPOSITORY:-} != integrated-recorder/storage.nfs && ${GITHUB_REPOSITORY:-} != integrated-recorder/core ) ||
         $(uname -s) != Linux || $(uname -m) != x86_64 ||
         ! -r /etc/os-release ]] || ! grep -qx 'VERSION_ID="24.04"' /etc/os-release; then
     echo 'Requires the disposable Ubuntu 24.04 x86_64 hosted workflow' >&2

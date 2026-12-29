@@ -8,9 +8,13 @@ fail() { echo "Invalid disposable Core UI fixture invocation at line ${BASH_LINE
 case ${1:-} in
 prepare)
   [[ ${GITHUB_ACTIONS:-} == true && ${IR_RUNNER_KIND:-} == github-hosted &&
-     ${RUNNER_OS:-} == Linux && ${GITHUB_REPOSITORY:-} == integrated-recorder/storage.nfs ]] || fail
+     ${RUNNER_OS:-} == Linux &&
+     ( ${GITHUB_REPOSITORY:-} == integrated-recorder/storage.nfs || ${GITHUB_REPOSITORY:-} == integrated-recorder/core ) ]] || fail
   [[ $# == 3 && $2 == /* && -f $2/go.mod && $3 == /* && -x $3 ]] || fail
   core=$2 binary=$3
+  core_commit=$(git -C "$core" rev-parse HEAD)
+  core_version=${IR_NFS_CORE_VERSION:-0.2.7}
+  [[ $core_commit =~ ^[0-9a-f]{40}$ && $core_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail
   stage=$(mktemp -d /tmp/ir-core-ui.XXXXXXXX)
   success=0
   cleanup() {
@@ -23,7 +27,7 @@ prepare)
   (cd "$core" && tar --exclude=.git --exclude=node_modules --exclude='*.tsbuildinfo' -cf - .) |
     (cd "$stage/core" && tar -xf -)
   (cd "$stage/core" && npm --prefix web ci >&2 && npm --prefix web run build >&2)
-  flags="-X github.com/integrated-recorder/core/internal/buildinfo.version=0.2.7 -X github.com/integrated-recorder/core/internal/buildinfo.commit=f52dd25ad6506f47c45e22ec6f1a0eba94e3a266 -X github.com/integrated-recorder/core/internal/buildinfo.buildTime=2026-01-01T00:00:00Z -X github.com/integrated-recorder/core/internal/buildinfo.releaseChannel=stable"
+  flags="-X github.com/integrated-recorder/core/internal/buildinfo.version=$core_version -X github.com/integrated-recorder/core/internal/buildinfo.commit=$core_commit -X github.com/integrated-recorder/core/internal/buildinfo.buildTime=2026-01-01T00:00:00Z -X github.com/integrated-recorder/core/internal/buildinfo.releaseChannel=stable"
   hostflags="$flags -X github.com/integrated-recorder/core/internal/runtimehost/bootstrap.defaultBundleDir=$stage/bin/initial -X github.com/integrated-recorder/core/internal/runtimehost/bootstrap.defaultBundledHLSBinary=$stage/bin/integrated-recorder-adapter-hls"
   (cd "$stage/core" && export CGO_ENABLED=0
    go build -trimpath -tags runtime_e2e -ldflags "$hostflags" -o "$stage/bin/runtime-host" ./cmd/runtime-host
