@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	Version = "0.2.0"
+	Version = "0.2.1"
 	// Same physical mapping as the bundled storage.local executable. These
 	// control bytes are forbidden in logical keys, so aliases are impossible.
 	private    = "\x1f.ir-storage-local"

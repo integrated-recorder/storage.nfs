@@ -124,6 +124,7 @@ jobs:
           fixture=$(mktemp -d _core/irnfsfixtureXXXXXXXX)
           sed '1,2d' scripts/verify-legacy.go > "$fixture/main.go"
           go build -C _core -trimpath -o "$stage/fixture" "./$(basename "$fixture")"
+          go test -c -o "$stage/rpc.test" ./internal/nfs3
           install -m 755 scripts/check-nfsv4.sh "$stage/check"
           install -m 644 scripts/check-nfsv4.py "$stage/check.py"
           bash scripts/ci-nfsv4.sh "$stage/check" "$stage"

@@ -197,9 +197,12 @@ func (r *rpc) dial(ctx context.Context) (net.Conn, error) {
 	}
 	// Some exports require a reserved source port. Try one only when the OS
 	// permits the current user to bind it. Never request added privileges.
-	port := int(r.xid.Load() % 320)
-	for i := 0; i < 12; i++ {
-		dialer := net.Dialer{LocalAddr: &net.TCPAddr{Port: 700 + (port+i)%320}}
+	// Concurrent v4 connections can hold a contiguous run of ports. Check
+	// each candidate at most once before falling back to an ephemeral port.
+	const reservedPorts = 320
+	port := int(r.xid.Load() % reservedPorts)
+	for i := 0; i < reservedPorts; i++ {
+		dialer := net.Dialer{LocalAddr: &net.TCPAddr{Port: 700 + (port+i)%reservedPorts}}
 		conn, err := dialer.DialContext(ctx, "tcp4", r.addr.String())
 		if err == nil {
 			return conn, nil

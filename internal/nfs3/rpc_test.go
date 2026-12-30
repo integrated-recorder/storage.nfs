@@ -8,10 +8,47 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
+
+// A second NFS client (e.g. v4 during adoption) can occupy a contiguous
+// block of reserved ports. Exercise real TCP and the end-of-range wrap.
+func TestReservedPortUnderContention(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	for port := 1004; port < 1020; port++ {
+		l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+		if errors.Is(err, syscall.EADDRINUSE) {
+			continue
+		}
+		if (errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES)) && os.Getenv("IR_NFS_LAB_ROOT") == "" {
+			t.Skip("requires a namespace that allows unprivileged reserved ports")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+	}
+	r := newRPC(netip.MustParseAddr("127.0.0.1"), uint16(listener.Addr().(*net.TCPAddr).Port))
+	r.xid.Store(1004 - 700)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	conn, err := r.dial(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if port := conn.LocalAddr().(*net.TCPAddr).Port; port < 700 || port >= 1004 {
+		t.Fatalf("failed to use an available reserved port, got %d", port)
+	}
+}
 
 func TestOnlyPrivateEndpointsAndExactPaths(t *testing.T) {
 	for _, host := range []string{"192.168.1.3", "nas.lan", "127.0.0.1", "100.70.60.5", "172.19.0.3"} {
